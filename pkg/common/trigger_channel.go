@@ -171,19 +171,23 @@ type goroutine interface {
 	GetCh() chan Cmd2Value
 }
 
-func DoListener(ctx context.Context, li goroutine) {
+// workSafely keeps a panic in one command from stopping the listener and with it all later commands.
+func workSafely(li goroutine, cmd Cmd2Value) {
 	defer func() {
 		if r := recover(); r != nil {
 			err := fmt.Sprintf("panic: %+v\n%s", r, debug.Stack())
-			log.ZWarn(ctx, "DoListener panic", nil, "panic info", err)
+			log.ZError(cmd.Ctx, "DoListener panic", nil, "cmd", cmd.Cmd, "panic info", err)
 		}
 	}()
+	li.Work(cmd)
+}
 
+func DoListener(ctx context.Context, li goroutine) {
 	for {
 		select {
 		case cmd := <-li.GetCh():
 			log.ZInfo(cmd.Ctx, "recv cmd", "caller", cmd.Caller, "cmd", cmd.Cmd, "value", cmd.Value)
-			li.Work(cmd)
+			workSafely(li, cmd)
 			log.ZInfo(cmd.Ctx, "done cmd", "caller", cmd.Caller, "cmd", cmd.Cmd, "value", cmd.Value)
 		case <-ctx.Done():
 			log.ZInfo(ctx, "conversation done sdk logout.....")

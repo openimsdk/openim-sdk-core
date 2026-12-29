@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -161,13 +162,6 @@ func (m *MsgSyncer) LoadSeq(ctx context.Context) error {
 // DoListener Listen to the message pipe of the message synchronizer
 // and process received and pushed messages
 func (m *MsgSyncer) DoListener(ctx context.Context) {
-	defer func() {
-		if r := recover(); r != nil {
-			err := fmt.Sprintf("panic: %+v\n%s", r, debug.Stack())
-
-			log.ZWarn(ctx, "DoListener panic", nil, "panic info", err)
-		}
-	}()
 	for {
 		select {
 		case cmd := <-m.PushMsgAndMaxSeqCh:
@@ -190,14 +184,20 @@ func (m *MsgSyncer) getSeqsNeedSync(syncedMaxSeq, maxSeq int64) []int64 {
 
 // recv msg from
 func (m *MsgSyncer) handlePushMsgAndEvent(cmd common.Cmd2Value) {
+	// A panic in one command must not stop the listener and with it all later messages.
+	defer func() {
+		if r := recover(); r != nil {
+			err := fmt.Sprintf("panic: %+v\n%s", r, debug.Stack())
+			log.ZError(cmd.Ctx, "handlePushMsgAndEvent panic", nil, "cmd", cmd.Cmd, "panic info", err)
+		}
+	}()
 	switch cmd.Cmd {
 	case constant.CmdConnSuccesss:
 		log.ZInfo(cmd.Ctx, "recv long conn mgr connected", "cmd", cmd.Cmd, "value", cmd.Value)
-		if m.startSync() {
-			m.doConnected(cmd.Ctx)
-		} else {
-			log.ZWarn(cmd.Ctx, "syncing, ignore connected event", nil, "cmd", cmd.Cmd, "value", cmd.Value)
-		}
+		// Pushes sent while the connection was down are lost, so every connection has to be followed by a sync.
+		// Being connected only suppresses the wake up events that follow shortly after.
+		m.startSync()
+		m.doConnected(cmd.Ctx)
 	case constant.CmdWakeUpDataSync:
 		log.ZInfo(cmd.Ctx, "app wake up, start sync msgs", "cmd", cmd.Cmd, "value", cmd.Value)
 		if m.startSync() {
@@ -385,10 +385,7 @@ func (m *MsgSyncer) pushTriggerAndSync(ctx context.Context, pushMessages map[str
 	res := make(map[string]*sdkws.PullMsgs)
 
 	for conversationID, msgs := range pushMessages {
-		var (
-			lastSeq     int64
-			storageMsgs []*sdkws.MsgData
-		)
+		var storageMsgs []*sdkws.MsgData
 
 		for _, msg := range msgs.Msgs {
 			if msg.Seq == 0 {
@@ -397,20 +394,21 @@ func (m *MsgSyncer) pushTriggerAndSync(ctx context.Context, pushMessages map[str
 				})
 				continue
 			}
-			lastSeq = msg.Seq
 			storageMsgs = append(storageMsgs, msg)
 		}
+		storageMsgs = newMsgsInSeqOrder(storageMsgs, m.syncedMaxSeqs[conversationID])
 
 		if len(storageMsgs) == 0 {
 			continue
 		}
 
-		expectedLast := m.syncedMaxSeqs[conversationID] + int64(len(storageMsgs))
-		if lastSeq == expectedLast {
+		// The seqs are distinct and all behind the synced one, so the last one tells whether any is missing.
+		lastSeq := storageMsgs[len(storageMsgs)-1].Seq
+		if lastSeq == m.syncedMaxSeqs[conversationID]+int64(len(storageMsgs)) {
 			log.ZDebug(ctx, "trigger msgs", "conversationID", conversationID, "msgs", storageMsgs)
 			res[conversationID] = &sdkws.PullMsgs{Msgs: storageMsgs}
 			m.syncedMaxSeqs[conversationID] = lastSeq
-		} else if lastSeq > m.syncedMaxSeqs[conversationID] {
+		} else {
 			// must pull message when message type is notification
 			needSyncSeqMap[conversationID] = [2]int64{
 				m.syncedMaxSeqs[conversationID] + 1,
@@ -423,6 +421,22 @@ func (m *MsgSyncer) pushTriggerAndSync(ctx context.Context, pushMessages map[str
 		_ = triggerFunc(ctx, res)
 	}
 	m.syncAndTriggerMsgs(ctx, needSyncSeqMap, defaultPullNums)
+}
+
+// newMsgsInSeqOrder drops the messages up to syncedSeq as well as repeated ones and sorts the others by seq.
+func newMsgsInSeqOrder(msgs []*sdkws.MsgData, syncedSeq int64) []*sdkws.MsgData {
+	bySeq := make(map[int64]*sdkws.MsgData, len(msgs))
+	for _, msg := range msgs {
+		if msg.Seq > syncedSeq {
+			bySeq[msg.Seq] = msg
+		}
+	}
+	res := make([]*sdkws.MsgData, 0, len(bySeq))
+	for _, msg := range bySeq {
+		res = append(res, msg)
+	}
+	sort.Slice(res, func(i, j int) bool { return res[i].Seq < res[j].Seq })
+	return res
 }
 
 // Called after successful reconnection to synchronize the latest message
