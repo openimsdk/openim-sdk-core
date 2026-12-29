@@ -324,9 +324,23 @@ func (g *Group) GetGroupMemberOwnerAndAdmin(ctx context.Context, groupID string)
 	return g.db.GetGroupMemberOwnerAndAdminDB(ctx, groupID)
 }
 
+// GetGroupMemberListByJoinTimeFilter returns the members who joined in the given period, the latest first and without userIDs.
 func (g *Group) GetGroupMemberListByJoinTimeFilter(ctx context.Context, groupID string, offset, count int32, joinTimeBegin, joinTimeEnd int64, userIDs []string) ([]*model_struct.LocalGroupMember, error) {
 	if joinTimeEnd == 0 {
 		joinTimeEnd = time.Now().UnixMilli()
+	}
+	g.groupSyncMutex.Lock()
+	defer g.groupSyncMutex.Unlock()
+
+	version, err := g.db.GetVersionSync(ctx, g.groupAndMemberVersionTableName(), groupID)
+	if errs.ErrRecordNotFound.Is(err) {
+		if err := g.IncrSyncGroupAndMember(ctx, groupID); err != nil {
+			return nil, err
+		}
+		version, err = g.db.GetVersionSync(ctx, g.groupAndMemberVersionTableName(), groupID)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	dataFetcher := datafetcher.NewDataFetcher(
@@ -339,20 +353,28 @@ func (g *Group) GetGroupMemberListByJoinTimeFilter(ctx context.Context, groupID 
 		func(ctx context.Context, values []*model_struct.LocalGroupMember) error {
 			return g.db.BatchInsertGroupMember(ctx, values)
 		},
-		func(ctx context.Context, userIDs []string) ([]*model_struct.LocalGroupMember, bool, error) {
-			localGroupMembers, err := g.db.GetGroupMemberListSplitByJoinTimeFilter(ctx, groupID, int(offset), int(count), joinTimeBegin, joinTimeEnd, userIDs)
-			return localGroupMembers, true, err
+		func(ctx context.Context, memberIDs []string) ([]*model_struct.LocalGroupMember, bool, error) {
+			members, err := g.db.GetGroupMemberListByUserIDs(ctx, groupID, constant.GroupFilterAll, memberIDs)
+			return members, true, err
 		},
-		func(ctx context.Context, userIDs []string) ([]*model_struct.LocalGroupMember, error) {
-			serverGroupMember, err := g.getDesignatedGroupMembers(ctx, groupID, userIDs)
+		func(ctx context.Context, memberIDs []string) ([]*model_struct.LocalGroupMember, error) {
+			members, err := g.getDesignatedGroupMembers(ctx, groupID, memberIDs)
 			if err != nil {
 				return nil, err
 			}
-			return datautil.Batch(ServerGroupMemberToLocalGroupMember, serverGroupMember), nil
+			return datautil.Batch(ServerGroupMemberToLocalGroupMember, members), nil
 		},
 	)
-
-	return dataFetcher.FetchWithPagination(ctx, int(offset), int(count))
+	// The join time is only known for members stored locally, so the missing ones have to be loaded before filtering.
+	const batch = 500
+	for memberIDs := []string(version.UIDList); len(memberIDs) > 0; {
+		n := min(batch, len(memberIDs))
+		if _, err := dataFetcher.FetchMissingAndFillLocal(ctx, memberIDs[:n]); err != nil {
+			return nil, err
+		}
+		memberIDs = memberIDs[n:]
+	}
+	return g.db.GetGroupMemberListSplitByJoinTimeFilter(ctx, groupID, int(offset), int(count), joinTimeBegin, joinTimeEnd, userIDs)
 }
 
 func (g *Group) GetSpecifiedGroupMembersInfo(ctx context.Context, groupID string, userIDList []string) ([]*model_struct.LocalGroupMember, error) {

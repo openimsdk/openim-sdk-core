@@ -590,6 +590,20 @@ func (f *File) getUpload(ctx context.Context, req *third.InitiateMultipartUpload
 	}, nil
 }
 
+// minUploadSpeed is the slowest connection, in bytes per second, on which a part can still be uploaded.
+const minUploadSpeed = 16 * 1024
+
+// clientForUpload returns client with a timeout that leaves enough time to send size bytes.
+// The timeout of a http.Client includes the body, one that suits API requests ends the upload of large parts.
+func clientForUpload(client *http.Client, size int64) *http.Client {
+	if client.Timeout <= 0 {
+		return client
+	}
+	c := *client
+	c.Timeout += time.Duration(size) * time.Second / minUploadSpeed
+	return &c
+}
+
 func (f *File) doPut(ctx context.Context, client *http.Client, url *url.URL, header http.Header, reader io.Reader, size int64) error {
 	rawURL := url.String()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, rawURL, reader)
@@ -601,7 +615,7 @@ func (f *File) doPut(ctx context.Context, client *http.Client, url *url.URL, hea
 	}
 	req.ContentLength = size
 	log.ZDebug(ctx, "do put req", "url", rawURL, "contentLength", size, "header", req.Header)
-	resp, err := client.Do(req)
+	resp, err := clientForUpload(client, size).Do(req)
 	if err != nil {
 		return err
 	}
