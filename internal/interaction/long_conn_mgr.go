@@ -826,7 +826,6 @@ func (c *LongConnMgr) reConn(ctx context.Context, num *int) (needRecon bool, err
 	info := ccontext.Info(ctx)
 	req := map[string]any{
 		"userID":                 info.UserID(),
-		"token":                  info.Token(),
 		"platformID":             info.PlatformID(),
 		"operationID":            info.OperationID(),
 		"background":             c.GetBackground(),
@@ -836,6 +835,7 @@ func (c *LongConnMgr) reConn(ctx context.Context, num *int) (needRecon bool, err
 		req["compression"] = "gzip"
 	}
 	log.ZDebug(ctx, "conn start", "url", info.WsAddr(), "req", req)
+	req["token"] = info.Token() // set after logging to keep it out of the log
 	resp, err := c.conn.Dial(info.WsAddr(), req)
 	if err != nil {
 		c.SetConnectionStatus(Closed)

@@ -21,6 +21,7 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -87,6 +88,17 @@ func setNumeric(in interface{}, out interface{}) {
 	}
 }
 
+// argsForLog hides the token of a login call, args itself is not changed.
+func argsForLog(funcName string, args []any) []any {
+	const loginTokenIndex = 1 // Login(ctx, userID, token)
+	if !strings.HasSuffix(strings.TrimSuffix(funcName, "-fm"), ".Login") || len(args) <= loginTokenIndex {
+		return args
+	}
+	res := append([]any(nil), args...)
+	res[loginTokenIndex] = "***"
+	return res
+}
+
 func call_(operationID string, fn any, args ...any) (res any, err error) {
 	t := time.Now()
 	funcPtr := reflect.ValueOf(fn).Pointer()
@@ -115,7 +127,7 @@ func call_(operationID string, fn any, args ...any) (res any, err error) {
 		}
 	}(t)
 
-	log.ZInfo(ctx, "func call req", "function name", funcName, "args", args)
+	log.ZInfo(ctx, "func call req", "function name", funcName, "args", argsForLog(funcName, args))
 	fnv := reflect.ValueOf(fn)
 	if fnv.Kind() != reflect.Func {
 		return nil, sdkerrs.ErrSdkInternal.WrapMsg(fmt.Sprintf("call function fn is not function, is %T", fn))
@@ -276,7 +288,7 @@ func syncCall(operationID string, fn any, args ...any) (res string) {
 
 		}
 	}(t)
-	log.ZInfo(ctx, "func call req", "function name", funcName, "args", args)
+	log.ZInfo(ctx, "func call req", "function name", funcName, "args", argsForLog(funcName, args))
 	ins = append(ins, reflect.ValueOf(ctx))
 	for i := 0; i < len(args); i++ {
 		tag := fnt.In(i + 1)
@@ -401,7 +413,7 @@ func messageCall_(callback open_im_sdk_callback.SendMsgCallBack, operationID str
 	ctx = ccontext.WithSendMessageCallback(ctx, callback)
 	funcPtr := reflect.ValueOf(fn).Pointer()
 	funcName := runtime.FuncForPC(funcPtr).Name()
-	log.ZInfo(ctx, "input req", "function name", funcName, "args", args)
+	log.ZInfo(ctx, "input req", "function name", funcName, "args", argsForLog(funcName, args))
 
 	ins = append(ins, reflect.ValueOf(ctx))
 	for i := 0; i < len(args); i++ { // callback open_im_sdk_callback.Base, operationID string, ...

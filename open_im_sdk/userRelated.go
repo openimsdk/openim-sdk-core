@@ -372,7 +372,7 @@ func (u *UserContext) login(ctx context.Context, userID, token string) error {
 		return sdkerrs.ErrLoginRepeat
 	}
 	u.setLoginStatus(Logging)
-	log.ZDebug(ctx, "login start... ", "userID", userID, "token", token)
+	log.ZDebug(ctx, "login start... ", "userID", userID)
 	t1 := time.Now()
 
 	u.info.UserID = userID
