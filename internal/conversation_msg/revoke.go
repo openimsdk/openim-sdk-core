@@ -69,16 +69,14 @@ func (c *Conversation) revokeMessage(ctx context.Context, tips *sdkws.RevokeMsgT
 
 		groupMember, err := c.group.GetSpecifiedGroupMembersInfo(ctx, conversation.GroupID, []string{tips.RevokerUserID})
 		if err != nil {
-			log.ZError(ctx, "GetGroupMemberInfoByGroupIDUserID failed", err, "tips", &tips)
-			return errs.Wrap(err)
+			// The notification does not come again, hiding the message matters more than the name.
+			log.ZWarn(ctx, "GetGroupMemberInfoByGroupIDUserID failed", err, "tips", &tips)
+		}
+		if len(groupMember) == 0 {
+			revokerNickname = "unknown"
 		} else {
-			log.ZDebug(ctx, "revoker member name", "groupMember", groupMember)
-			if len(groupMember) == 0 {
-				revokerNickname = "unknown"
-			} else {
-				revokerRole = groupMember[0].RoleLevel
-				revokerNickname = groupMember[0].Nickname
-			}
+			revokerRole = groupMember[0].RoleLevel
+			revokerNickname = groupMember[0].Nickname
 		}
 	}
 	m := sdk_struct.MessageRevoked{
@@ -112,18 +110,20 @@ func (c *Conversation) revokeMessage(ctx context.Context, tips *sdkws.RevokeMsgT
 	utils.JsonStringToStruct(conversation.LatestMsg, &latestMsg)
 	log.ZDebug(ctx, "latestMsg", "latestMsg", &latestMsg, "seq", tips.Seq)
 	if latestMsg.Seq <= tips.Seq {
-		var newLatestMsg sdk_struct.MsgStruct
-		msgs, err := c.db.GetMessageList(ctx, tips.ConversationID, 1, 0, 0, "", false)
-		if err != nil || len(msgs) == 0 {
-			log.ZError(ctx, "GetMessageListNoTime failed", err, "tips", &tips)
+		msgs, err := c.db.GetLatestActiveMessage(ctx, tips.ConversationID, false)
+		if err != nil {
+			log.ZError(ctx, "GetLatestActiveMessage failed", err, "tips", &tips)
 			return errs.Wrap(err)
 		}
-		log.ZDebug(ctx, "latestMsg is revoked", "seq", tips.Seq, "msg", msgs[0])
-		newLatestMsg = *LocalChatLogToMsgStruct(msgs[0])
-		log.ZDebug(ctx, "revoke update conversatoin", "msg", utils.StructToJsonString(newLatestMsg))
-		if err := c.db.UpdateColumnsConversation(ctx, tips.ConversationID, map[string]interface{}{"latest_msg": utils.StructToJsonString(newLatestMsg),
-			"latest_msg_send_time": newLatestMsg.SendTime}); err != nil {
-			log.ZError(ctx, "UpdateColumnsConversation failed", err, "newLatestMsg", newLatestMsg)
+		update := map[string]interface{}{"latest_msg": ""}
+		if len(msgs) > 0 { // none if the user deleted all messages, the revoked one included
+			newLatestMsg := LocalChatLogToMsgStruct(msgs[0])
+			update["latest_msg"] = utils.StructToJsonString(newLatestMsg)
+			update["latest_msg_send_time"] = newLatestMsg.SendTime
+		}
+		log.ZDebug(ctx, "revoke update conversation", "seq", tips.Seq, "update", update)
+		if err := c.db.UpdateColumnsConversation(ctx, tips.ConversationID, update); err != nil {
+			log.ZError(ctx, "UpdateColumnsConversation failed", err, "update", update)
 		} else {
 			c.doUpdateConversation(common.Cmd2Value{Value: common.UpdateConNode{Action: constant.ConChange, Args: []string{tips.ConversationID}}})
 		}
@@ -239,7 +239,7 @@ func (c *Conversation) revokeOneMessage(ctx context.Context, conversationID, cli
 		ConversationID: conversationID,
 		Seq:            message.Seq,
 		RevokerUserID:  c.loginUserID,
-		RevokeTime:     timeutil.GetCurrentTimestampBySecond(),
+		RevokeTime:     timeutil.GetCurrentTimestampByMill(),
 		SesstionType:   conversation.ConversationType,
 		ClientMsgID:    clientMsgID,
 	})

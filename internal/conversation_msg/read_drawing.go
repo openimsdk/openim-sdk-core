@@ -16,7 +16,6 @@ package conversation_msg
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/openimsdk/openim-sdk-core/v3/pkg/common"
@@ -203,8 +202,8 @@ func (c *Conversation) doUnreadCount(ctx context.Context, conversation *model_st
 				return err
 			}
 		}
-		latestMsg := &sdk_struct.MsgStruct{}
-		if err := json.Unmarshal([]byte(conversation.LatestMsg), latestMsg); err != nil {
+		latestMsg, err := parseLatestMsg(conversation)
+		if err != nil {
 			log.ZError(ctx, "Unmarshal err", err, "conversationID", conversation.ConversationID, "latestMsg", conversation.LatestMsg)
 			return err
 		}
@@ -213,7 +212,9 @@ func (c *Conversation) doUnreadCount(ctx context.Context, conversation *model_st
 				Action: constant.UpdateLatestMessageReadState, Args: []string{conversation.ConversationID}}, Ctx: ctx})
 		}
 	} else {
-		if err := c.db.UpdateColumnsConversation(ctx, conversation.ConversationID, map[string]interface{}{"unread_count": 0}); err != nil {
+		// Another device may have read only a part of the messages.
+		unreadCount := max(c.maxSeqRecorder.Get(conversation.ConversationID)-hasReadSeq, 0)
+		if err := c.db.UpdateColumnsConversation(ctx, conversation.ConversationID, map[string]interface{}{"unread_count": unreadCount}); err != nil {
 			log.ZError(ctx, "UpdateColumnsConversation err", err, "conversationID", conversation.ConversationID)
 			return err
 		}
@@ -249,8 +250,8 @@ func (c *Conversation) doReadDrawing(ctx context.Context, msg *sdkws.MsgData) er
 
 		}
 		if conversation.ConversationType == constant.SingleChatType {
-			latestMsg := &sdk_struct.MsgStruct{}
-			if err := json.Unmarshal([]byte(conversation.LatestMsg), latestMsg); err != nil {
+			latestMsg, err := parseLatestMsg(conversation)
+			if err != nil {
 				log.ZWarn(ctx, "Unmarshal err", err, "conversationID", tips.ConversationID, "latestMsg", conversation.LatestMsg)
 				return err
 			}

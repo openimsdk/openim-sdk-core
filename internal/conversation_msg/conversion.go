@@ -16,6 +16,7 @@ package conversation_msg
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/openimsdk/openim-sdk-core/v3/pkg/constant"
 	"github.com/openimsdk/openim-sdk-core/v3/pkg/db/model_struct"
@@ -216,80 +217,16 @@ func PopulateMsgStructByContentType(msg *sdk_struct.MsgStruct) (err error) {
 	return errs.Wrap(err)
 }
 
-func msgHandleByContentType(msg *sdk_struct.MsgStruct) (err error) {
-	switch msg.ContentType {
-	case constant.Text:
-		t := sdk_struct.TextElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.TextElem = &t
-	case constant.Picture:
-		t := sdk_struct.PictureElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.PictureElem = &t
-	case constant.Sound:
-		t := sdk_struct.SoundElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.SoundElem = &t
-	case constant.Video:
-		t := sdk_struct.VideoElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.VideoElem = &t
-	case constant.File:
-		t := sdk_struct.FileElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.FileElem = &t
-	case constant.AdvancedText:
-		t := sdk_struct.AdvancedTextElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.AdvancedTextElem = &t
-	case constant.AtText:
-		t := sdk_struct.AtTextElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.AtTextElem = &t
-	case constant.Location:
-		t := sdk_struct.LocationElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.LocationElem = &t
-	case constant.Custom:
-		fallthrough
-	case constant.CustomMsgNotTriggerConversation:
-		fallthrough
-	case constant.CustomMsgOnlineOnly:
-		t := sdk_struct.CustomElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.CustomElem = &t
-	case constant.Typing:
-		t := sdk_struct.TypingElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.TypingElem = &t
-	case constant.Quote:
-		t := sdk_struct.QuoteElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.QuoteElem = &t
-	case constant.Merger:
-		t := sdk_struct.MergeElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.MergeElem = &t
-	case constant.Face:
-		t := sdk_struct.FaceElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.FaceElem = &t
-	case constant.Card:
-		t := sdk_struct.CardElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.CardElem = &t
-	case constant.MarkdownText:
-		t := sdk_struct.MarkdownTextElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.MarkdownTextElem = &t
-	default:
-		t := sdk_struct.NotificationElem{}
-		err = utils.JsonStringToStruct(msg.Content, &t)
-		msg.NotificationElem = &t
+// parseLatestMsg returns an empty message if the conversation has none, for example after it was cleared.
+func parseLatestMsg(conversation *model_struct.LocalConversation) (*sdk_struct.MsgStruct, error) {
+	latestMsg := &sdk_struct.MsgStruct{}
+	if conversation.LatestMsg == "" {
+		return latestMsg, nil
 	}
-	msg.Content = ""
-
-	return errs.Wrap(err)
+	if err := json.Unmarshal([]byte(conversation.LatestMsg), latestMsg); err != nil {
+		return nil, errs.Wrap(err)
+	}
+	return latestMsg, nil
 }
 
 func MsgStructToLocalChatLog(message *sdk_struct.MsgStruct) *model_struct.LocalChatLog {

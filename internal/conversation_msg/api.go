@@ -511,8 +511,9 @@ func (c *Conversation) sendMessage(ctx context.Context, s *sdk_struct.MsgStruct,
 		quoteMessage, err := c.db.GetMessage(ctx, lc.ConversationID, s.QuoteElem.QuoteMessage.ClientMsgID)
 		if err != nil {
 			log.ZWarn(ctx, "quote message not found", err)
+		} else {
+			s.QuoteElem.QuoteMessage.Seq = quoteMessage.Seq
 		}
-		s.QuoteElem.QuoteMessage.Seq = quoteMessage.Seq
 		s.Content = utils.StructToJsonString(s.QuoteElem)
 	case constant.Card:
 		s.Content = utils.StructToJsonString(s.CardElem)
@@ -611,7 +612,7 @@ func (c *Conversation) sendMessageNotOss(ctx context.Context, s *sdk_struct.MsgS
 		return nil, sdkerrs.ErrMsgContentTypeNotSupport
 	}
 	if utils.IsContainInt(int(s.ContentType), []int{constant.Picture, constant.Sound, constant.Video, constant.File}) {
-		if isOnlineOnly {
+		if !isOnlineOnly { // online only messages are not stored
 			localMessage := MsgStructToLocalChatLog(s)
 			err = c.db.UpdateMessage(ctx, lc.ConversationID, localMessage)
 			if err != nil {
@@ -681,11 +682,8 @@ func (c *Conversation) sendMessageToServer(ctx context.Context, s *sdk_struct.Ms
 	if err != nil {
 		//if send message network timeout need to double-check message has received by db.
 		if sdkerrs.ErrNetworkTimeOut.Is(err) && !isOnlineOnly {
-			oldMessage, err := c.db.GetMessage(ctx, lc.ConversationID, s.ClientMsgID)
-			if err != nil {
-				return nil, err
-			}
-			if oldMessage.Status == constant.MsgStatusSendSuccess {
+			oldMessage, dbErr := c.db.GetMessage(ctx, lc.ConversationID, s.ClientMsgID)
+			if dbErr == nil && oldMessage.Status == constant.MsgStatusSendSuccess {
 				sendMsgResp.SendTime = oldMessage.SendTime
 				sendMsgResp.ClientMsgID = oldMessage.ClientMsgID
 				sendMsgResp.ServerMsgID = oldMessage.ServerMsgID
