@@ -41,11 +41,11 @@ func (m *UserCache[K, V]) BatchFetch(ctx context.Context, keys []K) (map[K]V, er
 		queryKeys []K
 	)
 
-	for _, key := range keys {
+	for _, key := range datautil.Distinct(keys) {
 		if data, ok := m.Load(key); ok {
 			res[key] = data
 		} else {
-			queryKeys = append(queryKeys, keys...)
+			queryKeys = append(queryKeys, key)
 		}
 	}
 

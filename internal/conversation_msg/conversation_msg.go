@@ -2,7 +2,6 @@ package conversation_msg
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -22,6 +21,7 @@ import (
 	"github.com/openimsdk/openim-sdk-core/v3/pkg/db/db_interface"
 	"github.com/openimsdk/openim-sdk-core/v3/pkg/db/model_struct"
 	"github.com/openimsdk/openim-sdk-core/v3/pkg/page"
+	"github.com/openimsdk/openim-sdk-core/v3/pkg/sdkerrs"
 	"github.com/openimsdk/openim-sdk-core/v3/pkg/syncer"
 	pbConversation "github.com/openimsdk/protocol/conversation"
 	"github.com/openimsdk/protocol/msg"
@@ -551,10 +551,17 @@ func (c *Conversation) doMsgSyncByReinstalled(c2v common.Cmd2Value) {
 			}
 			msg.Status = constant.MsgStatusSendSuccess
 
-			err := msgHandleByContentType(msg)
+			err := converter.PopulateMsgStructByContentType(msg)
 			if err != nil {
 				log.ZError(ctx, "Parsing data error:", err, "type: ", msg.ContentType, "msg", msg)
 				continue
+			}
+
+			if !utils.GetSwitchFromOptions(v.Options, constant.IsNotPrivate) {
+				if msg.AttachedInfoElem == nil {
+					msg.AttachedInfoElem = &sdk_struct.AttachedInfoElem{}
+				}
+				msg.AttachedInfoElem.IsPrivateChat = true
 			}
 
 			if conversationID == "" {
@@ -640,11 +647,11 @@ func (c *Conversation) diff(ctx context.Context, local, generated, cc, nc map[st
 		}
 	}
 	if err := c.batchAddFaceURLAndName(ctx, newConversations...); err != nil {
+		// The messages are stored anyway, without a conversation the user would never see them.
 		log.ZError(ctx, "batchAddFaceURLAndName err", err, "conversations", newConversations)
-	} else {
-		for _, v := range newConversations {
-			nc[v.ConversationID] = v
-		}
+	}
+	for _, v := range newConversations {
+		nc[v.ConversationID] = v
 	}
 }
 
@@ -676,8 +683,8 @@ func (c *Conversation) batchUpdateMessageList(ctx context.Context, updateMsg map
 			log.ZError(ctx, "GetConversation err", err, "conversationID", conversationID)
 			continue
 		}
-		latestMsg := &sdk_struct.MsgStruct{}
-		if err := json.Unmarshal([]byte(conversation.LatestMsg), latestMsg); err != nil {
+		latestMsg, err := parseLatestMsg(conversation)
+		if err != nil {
 			log.ZError(ctx, "Unmarshal err", err, "conversationID",
 				conversationID, "latestMsg", conversation.LatestMsg, "messages", messages)
 			continue
@@ -928,7 +935,7 @@ func (c *Conversation) batchGetUserNameAndFaceURL(ctx context.Context, userIDs .
 	}
 
 	usersInfo, err := c.user.GetUsersInfoWithCache(ctx, notInFriend)
-	if err != nil {
+	if err != nil && !sdkerrs.ErrUserIDNotFound.Is(err) { // unknown users are missing in the result
 		return nil, err
 	}
 
