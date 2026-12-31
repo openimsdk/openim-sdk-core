@@ -303,6 +303,9 @@ func (c *Conversation) doMsgNew(c2v common.Cmd2Value) {
 			}
 
 			if !isNotPrivate {
+				if msg.AttachedInfoElem == nil { // the sender did not have to fill it in
+					msg.AttachedInfoElem = &sdk_struct.AttachedInfoElem{}
+				}
 				msg.AttachedInfoElem.IsPrivateChat = true
 			}
 			if conversationID == "" {
